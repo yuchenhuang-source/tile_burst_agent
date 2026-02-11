@@ -2,6 +2,68 @@
 
 ---
 
+## 项目信息
+
+- **项目路径**: `/Users/yuchenhuang/Downloads/sudoku/tile_explore`
+- **模板路径**: `/Users/yuchenhuang/Downloads/sudoku/playable-ad-template`
+
+---
+
+## 工作流程约定
+
+### 阶段性提交流程
+
+每个实现阶段结束后，AI 会：
+
+1. **总结本阶段完成的内容**
+2. **列出新增/修改的文件**
+3. **说明测试结果**
+4. **停下来等待你提交 commit**
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    ✅ 阶段 X 完成                               │
+├─────────────────────────────────────────────────────────────────┤
+│ 【完成内容】                                                    │
+│   - 功能1                                                       │
+│   - 功能2                                                       │
+│                                                                 │
+│ 【新增文件】                                                    │
+│   - src/game/xxx.ts                                             │
+│   - src/game/yyy.ts                                             │
+│                                                                 │
+│ 【修改文件】                                                    │
+│   - src/game/zzz.ts                                             │
+│                                                                 │
+│ 【测试结果】                                                    │
+│   - 单元测试: 10/10 通过                                        │
+│   - 编译检查: 通过                                              │
+│                                                                 │
+│ 【建议 commit 信息】                                            │
+│   feat: 实现 xxx 功能                                           │
+│                                                                 │
+│ ⏸️ 请提交 commit 后告诉我，我继续下一阶段                       │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### 阶段划分
+
+| 阶段 | 内容 | 预计文件数 |
+|------|------|-----------|
+| **阶段0** | 项目初始化（从模板复制、配置） | ~15 |
+| **阶段1** | 配置文件（game-config, layout-config, animation-config） | 3 |
+| **阶段2** | 类型定义（GameTypes 扩展） | 1 |
+| **阶段3** | 核心逻辑（TileGameLogic, CollectionSlotManager, TileMatchValidator） | 3 |
+| **阶段4** | 基础组件（Tile, CollectionSlot） | 2 |
+| **阶段5** | UI组件（StarBar, PropButton, ShopButton, GuideHand） | 4 |
+| **阶段6** | 控制器（TileInteractionController, PropController） | 2 |
+| **阶段7** | 场景整合（Game.ts, Preloader.ts） | 2 |
+| **阶段8** | 动画系统（AnimationManager 扩展） | 1 |
+| **阶段9** | 调试工具（Logger, StateSnapshot, DebugPanel） | 3 |
+| **阶段10** | 最终测试与优化 | - |
+
+---
+
 ## 模板依赖分析
 
 ### 可直接复用的模板文件（✅ 无需修改或少量修改）
@@ -843,80 +905,984 @@ export default defineConfig({
 
 ---
 
-### 调试技巧
+### 调试工具与排查策略
 
-#### 1. 控制台日志分级
+---
+
+#### 一、调试工具清单
+
+##### 1.1 Phaser 官方/社区调试插件
+
+| 工具 | 用途 | 安装方式 | 使用场景 |
+|------|------|----------|----------|
+| **phaser-plugin-debug-draw** | 可视化游戏对象边界、原点、输入区域 | `npm install phaser-plugin-debug-draw` | 检查Tile位置、点击区域 |
+| **Chrome DevTools** | 断点调试、性能分析、内存监控 | 浏览器内置 | 通用调试 |
+| **Phaser Physics Debug** | 显示物理体边界 | 配置 `arcade: { debug: true }` | 碰撞检测调试 |
+
+##### 1.2 安装 phaser-plugin-debug-draw
+
+```bash
+npm install phaser-plugin-debug-draw
+```
 
 ```typescript
-// src/game/utils/Logger.ts
+// main.ts 中配置
+import DebugDrawPlugin from 'phaser-plugin-debug-draw';
+
+const config: Phaser.Types.Core.GameConfig = {
+  // ... 其他配置
+  plugins: {
+    scene: [
+      { 
+        key: 'DebugDrawPlugin', 
+        plugin: DebugDrawPlugin, 
+        mapping: 'debugDraw' 
+      }
+    ]
+  }
+};
+```
+
+```typescript
+// 在场景中使用
+create() {
+  // 显示所有游戏对象的边界和原点
+  this.debugDraw.showPointers = true;  // 显示指针位置
+  this.debugDraw.showInput = true;     // 显示可交互区域
+  
+  // 控制台查看所有选项
+  console.log(this.debugDraw);
+}
+```
+
+##### 1.3 快速加载调试插件（无需安装）
+
+```typescript
+// 在 Preloader.ts 中添加
+preload() {
+  if (process.env.NODE_ENV === 'development') {
+    this.load.scenePlugin(
+      'PhaserDebugDrawPlugin',
+      'https://cdn.jsdelivr.net/npm/phaser-plugin-debug-draw@7.1.0',
+      'debugDraw',
+      'debugDraw'
+    );
+  }
+}
+```
+
+---
+
+#### 二、日志系统设计
+
+##### 2.1 分级日志器
+
+```typescript
+// src/game/debug/Logger.ts
 export enum LogLevel {
   DEBUG = 0,
   INFO = 1,
   WARN = 2,
   ERROR = 3,
+  NONE = 4
+}
+
+export enum LogCategory {
+  TILE = 'TILE',
+  SLOT = 'SLOT',
+  ANIM = 'ANIM',
+  INPUT = 'INPUT',
+  STATE = 'STATE',
+  PROP = 'PROP',
+  EVENT = 'EVENT'
+}
+
+interface LogEntry {
+  timestamp: number;
+  level: LogLevel;
+  category: LogCategory;
+  message: string;
+  data?: any;
 }
 
 class Logger {
   private level: LogLevel = LogLevel.DEBUG;
+  private enabledCategories: Set<LogCategory> = new Set(Object.values(LogCategory));
+  private history: LogEntry[] = [];
+  private maxHistory: number = 1000;
 
   setLevel(level: LogLevel) {
     this.level = level;
   }
 
-  debug(tag: string, ...args: any[]) {
-    if (this.level <= LogLevel.DEBUG) {
-      console.log(`[DEBUG][${tag}]`, ...args);
+  enableCategory(category: LogCategory) {
+    this.enabledCategories.add(category);
+  }
+
+  disableCategory(category: LogCategory) {
+    this.enabledCategories.delete(category);
+  }
+
+  private log(level: LogLevel, category: LogCategory, message: string, data?: any) {
+    if (level < this.level || !this.enabledCategories.has(category)) return;
+
+    const entry: LogEntry = {
+      timestamp: Date.now(),
+      level,
+      category,
+      message,
+      data
+    };
+
+    this.history.push(entry);
+    if (this.history.length > this.maxHistory) {
+      this.history.shift();
+    }
+
+    const prefix = `[${LogLevel[level]}][${category}]`;
+    const style = this.getStyle(level);
+    
+    if (data !== undefined) {
+      console.log(`%c${prefix} ${message}`, style, data);
+    } else {
+      console.log(`%c${prefix} ${message}`, style);
     }
   }
 
-  info(tag: string, ...args: any[]) {
-    if (this.level <= LogLevel.INFO) {
-      console.info(`[INFO][${tag}]`, ...args);
+  private getStyle(level: LogLevel): string {
+    switch (level) {
+      case LogLevel.DEBUG: return 'color: #888';
+      case LogLevel.INFO: return 'color: #0af';
+      case LogLevel.WARN: return 'color: #fa0';
+      case LogLevel.ERROR: return 'color: #f00; font-weight: bold';
+      default: return '';
     }
   }
 
-  warn(tag: string, ...args: any[]) {
-    if (this.level <= LogLevel.WARN) {
-      console.warn(`[WARN][${tag}]`, ...args);
-    }
+  debug(category: LogCategory, message: string, data?: any) {
+    this.log(LogLevel.DEBUG, category, message, data);
   }
 
-  error(tag: string, ...args: any[]) {
-    console.error(`[ERROR][${tag}]`, ...args);
+  info(category: LogCategory, message: string, data?: any) {
+    this.log(LogLevel.INFO, category, message, data);
+  }
+
+  warn(category: LogCategory, message: string, data?: any) {
+    this.log(LogLevel.WARN, category, message, data);
+  }
+
+  error(category: LogCategory, message: string, data?: any) {
+    this.log(LogLevel.ERROR, category, message, data);
+  }
+
+  getHistory(category?: LogCategory): LogEntry[] {
+    if (category) {
+      return this.history.filter(e => e.category === category);
+    }
+    return [...this.history];
+  }
+
+  exportHistory(): string {
+    return JSON.stringify(this.history, null, 2);
+  }
+
+  clearHistory() {
+    this.history = [];
   }
 }
 
 export const logger = new Logger();
+
+// 开发环境暴露到全局，方便控制台调试
+if (process.env.NODE_ENV === 'development') {
+  (window as any).logger = logger;
+}
 ```
 
-#### 2. 状态可视化调试
+##### 2.2 在代码中使用日志
 
 ```typescript
-// 在 Game.ts 中添加调试面板
-private createDebugPanel(): void {
-  if (process.env.NODE_ENV !== 'development') return;
+// Tile.ts
+import { logger, LogCategory } from '../debug/Logger';
 
-  const debugText = this.add.text(10, 10, '', {
-    fontSize: '14px',
-    color: '#00ff00',
-    backgroundColor: '#000000aa',
-    padding: { x: 10, y: 10 }
-  });
-
-  this.time.addEvent({
-    delay: 100,
-    loop: true,
-    callback: () => {
-      debugText.setText([
-        `FPS: ${Math.round(this.game.loop.actualFps)}`,
-        `Tiles: ${this.tileStack.getTileCount()}`,
-        `Slots: ${this.collectionSlot.getSlotCount()}/6`,
-        `Stars: ${this.gameState.getStars()}`,
-        `Props: U:${this.propController.getUndoCount()} S:${this.propController.getShuffleCount()} R:${this.propController.getRemoveCount()}`,
-      ].join('\n'));
-    }
-  });
+export class Tile {
+  onClick() {
+    logger.info(LogCategory.TILE, `Tile clicked`, {
+      id: this.id,
+      type: this.type,
+      position: { x: this.x, y: this.y },
+      layer: this.layer,
+      isClickable: this.clickable
+    });
+  }
 }
+
+// CollectionSlotManager.ts
+import { logger, LogCategory } from '../debug/Logger';
+
+export class CollectionSlotManager {
+  insertTile(tile: TileData): number {
+    const beforeState = this.slots.map(t => t.type);
+    const index = this.calculateInsertIndex(tile);
+    this.slots.splice(index, 0, tile);
+    const afterState = this.slots.map(t => t.type);
+    
+    logger.debug(LogCategory.SLOT, `Tile inserted`, {
+      tile: { id: tile.id, type: tile.type },
+      insertIndex: index,
+      before: beforeState,
+      after: afterState
+    });
+    
+    return index;
+  }
+}
+```
+
+---
+
+#### 三、状态快照与比对
+
+##### 3.1 状态快照系统
+
+```typescript
+// src/game/debug/StateSnapshot.ts
+interface GameSnapshot {
+  timestamp: number;
+  frame: number;
+  tiles: {
+    id: number;
+    type: string;
+    x: number;
+    y: number;
+    layer: number;
+    clickable: boolean;
+    brightness: number;
+  }[];
+  slots: {
+    index: number;
+    tileId: number | null;
+    tileType: string | null;
+  }[];
+  gameState: {
+    stars: number;
+    undoCount: number;
+    shuffleCount: number;
+    removeCount: number;
+    isGameOver: boolean;
+    isWin: boolean;
+  };
+  lastAction: string;
+}
+
+class StateSnapshotManager {
+  private snapshots: GameSnapshot[] = [];
+  private maxSnapshots: number = 100;
+  private frameCount: number = 0;
+
+  capture(
+    tiles: any[],
+    slots: any[],
+    gameState: any,
+    lastAction: string
+  ): GameSnapshot {
+    const snapshot: GameSnapshot = {
+      timestamp: Date.now(),
+      frame: this.frameCount++,
+      tiles: tiles.map(t => ({
+        id: t.id,
+        type: t.type,
+        x: t.x,
+        y: t.y,
+        layer: t.layer,
+        clickable: t.clickable,
+        brightness: t.brightness
+      })),
+      slots: slots.map((s, i) => ({
+        index: i,
+        tileId: s?.id ?? null,
+        tileType: s?.type ?? null
+      })),
+      gameState: {
+        stars: gameState.stars,
+        undoCount: gameState.undoCount,
+        shuffleCount: gameState.shuffleCount,
+        removeCount: gameState.removeCount,
+        isGameOver: gameState.isGameOver,
+        isWin: gameState.isWin
+      },
+      lastAction
+    };
+
+    this.snapshots.push(snapshot);
+    if (this.snapshots.length > this.maxSnapshots) {
+      this.snapshots.shift();
+    }
+
+    return snapshot;
+  }
+
+  getLatest(): GameSnapshot | null {
+    return this.snapshots[this.snapshots.length - 1] ?? null;
+  }
+
+  getAll(): GameSnapshot[] {
+    return [...this.snapshots];
+  }
+
+  compare(index1: number, index2: number): object {
+    const s1 = this.snapshots[index1];
+    const s2 = this.snapshots[index2];
+    if (!s1 || !s2) return { error: 'Invalid snapshot index' };
+
+    return {
+      frame: { before: s1.frame, after: s2.frame },
+      tilesChanged: this.diffTiles(s1.tiles, s2.tiles),
+      slotsChanged: this.diffSlots(s1.slots, s2.slots),
+      stateChanged: this.diffState(s1.gameState, s2.gameState),
+      action: s2.lastAction
+    };
+  }
+
+  private diffTiles(before: any[], after: any[]): object[] {
+    const changes: object[] = [];
+    const beforeMap = new Map(before.map(t => [t.id, t]));
+    const afterMap = new Map(after.map(t => [t.id, t]));
+
+    afterMap.forEach((tile, id) => {
+      const prev = beforeMap.get(id);
+      if (!prev) {
+        changes.push({ type: 'added', tile });
+      } else if (JSON.stringify(prev) !== JSON.stringify(tile)) {
+        changes.push({ type: 'changed', before: prev, after: tile });
+      }
+    });
+
+    beforeMap.forEach((tile, id) => {
+      if (!afterMap.has(id)) {
+        changes.push({ type: 'removed', tile });
+      }
+    });
+
+    return changes;
+  }
+
+  private diffSlots(before: any[], after: any[]): object[] {
+    const changes: object[] = [];
+    for (let i = 0; i < Math.max(before.length, after.length); i++) {
+      if (JSON.stringify(before[i]) !== JSON.stringify(after[i])) {
+        changes.push({ index: i, before: before[i], after: after[i] });
+      }
+    }
+    return changes;
+  }
+
+  private diffState(before: any, after: any): object {
+    const changes: any = {};
+    Object.keys(after).forEach(key => {
+      if (before[key] !== after[key]) {
+        changes[key] = { before: before[key], after: after[key] };
+      }
+    });
+    return changes;
+  }
+
+  exportToFile(): void {
+    const data = JSON.stringify(this.snapshots, null, 2);
+    const blob = new Blob([data], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `game-snapshots-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+}
+
+export const snapshotManager = new StateSnapshotManager();
+
+if (process.env.NODE_ENV === 'development') {
+  (window as any).snapshotManager = snapshotManager;
+}
+```
+
+##### 3.2 使用快照进行调试
+
+```typescript
+// 在关键操作后捕获快照
+class TileInteractionController {
+  handleTileClick(tile: Tile) {
+    // 操作前快照
+    snapshotManager.capture(
+      this.tileStack.getAllTiles(),
+      this.slotManager.getSlots(),
+      this.gameState.getState(),
+      `BEFORE_CLICK_TILE_${tile.id}`
+    );
+
+    // 执行操作
+    this.processClick(tile);
+
+    // 操作后快照
+    snapshotManager.capture(
+      this.tileStack.getAllTiles(),
+      this.slotManager.getSlots(),
+      this.gameState.getState(),
+      `AFTER_CLICK_TILE_${tile.id}`
+    );
+  }
+}
+
+// 控制台调试命令
+// > snapshotManager.getAll()                    // 查看所有快照
+// > snapshotManager.compare(0, 1)               // 比对两个快照
+// > snapshotManager.exportToFile()              // 导出到文件
+```
+
+---
+
+#### 四、VSCode 断点调试配置
+
+##### 4.1 配置 launch.json
+
+```json
+// .vscode/launch.json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug in Chrome",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://localhost:5173",
+      "webRoot": "${workspaceFolder}",
+      "sourceMaps": true,
+      "sourceMapPathOverrides": {
+        "webpack:///./~/*": "${workspaceFolder}/node_modules/*",
+        "webpack:///./*": "${workspaceFolder}/*"
+      }
+    },
+    {
+      "name": "Debug Vitest Tests",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/node_modules/vitest/vitest.mjs",
+      "args": ["run", "--reporter=verbose"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "sourceMaps": true
+    },
+    {
+      "name": "Debug Current Test File",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/node_modules/vitest/vitest.mjs",
+      "args": ["run", "${relativeFile}", "--reporter=verbose"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "sourceMaps": true
+    }
+  ]
+}
+```
+
+##### 4.2 确保 sourcemap 开启
+
+```typescript
+// vite.config.ts
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  build: {
+    sourcemap: true  // 生产环境也生成 sourcemap（调试用）
+  },
+  // 开发环境默认开启 sourcemap
+});
+```
+
+```json
+// tsconfig.json
+{
+  "compilerOptions": {
+    "sourceMap": true,
+    // ...
+  }
+}
+```
+
+##### 4.3 断点调试流程
+
+```
+1. 在代码中设置断点（点击行号左侧）
+2. 按 F5 启动调试（选择 "Debug in Chrome"）
+3. 浏览器打开后，操作游戏触发断点
+4. 在 VSCode 中查看变量、调用栈、监视表达式
+```
+
+---
+
+#### 五、游戏内调试面板
+
+##### 5.1 可视化调试面板
+
+```typescript
+// src/game/debug/DebugPanel.ts
+export class DebugPanel {
+  private scene: Phaser.Scene;
+  private container: Phaser.GameObjects.Container;
+  private texts: Map<string, Phaser.GameObjects.Text> = new Map();
+  private visible: boolean = true;
+
+  constructor(scene: Phaser.Scene) {
+    this.scene = scene;
+    this.container = scene.add.container(10, 10);
+    this.container.setDepth(9999);
+    this.container.setScrollFactor(0);
+
+    this.createBackground();
+    this.setupKeyboardToggle();
+  }
+
+  private createBackground() {
+    const bg = this.scene.add.rectangle(0, 0, 300, 200, 0x000000, 0.7);
+    bg.setOrigin(0, 0);
+    this.container.add(bg);
+  }
+
+  private setupKeyboardToggle() {
+    this.scene.input.keyboard?.on('keydown-F1', () => {
+      this.visible = !this.visible;
+      this.container.setVisible(this.visible);
+    });
+  }
+
+  addWatch(key: string, getValue: () => string) {
+    const y = 10 + this.texts.size * 20;
+    const text = this.scene.add.text(10, y, '', {
+      fontSize: '14px',
+      color: '#00ff00',
+      fontFamily: 'monospace'
+    });
+    this.container.add(text);
+    this.texts.set(key, text);
+
+    this.scene.time.addEvent({
+      delay: 100,
+      loop: true,
+      callback: () => {
+        if (this.visible) {
+          text.setText(`${key}: ${getValue()}`);
+        }
+      }
+    });
+  }
+
+  log(message: string, color: string = '#ffffff') {
+    console.log(`[DebugPanel] ${message}`);
+  }
+}
+
+// 使用示例
+// Game.ts
+create() {
+  if (process.env.NODE_ENV === 'development') {
+    this.debugPanel = new DebugPanel(this);
+    
+    this.debugPanel.addWatch('FPS', () => 
+      Math.round(this.game.loop.actualFps).toString()
+    );
+    this.debugPanel.addWatch('Tiles', () => 
+      this.tileStack.getTileCount().toString()
+    );
+    this.debugPanel.addWatch('Slots', () => 
+      `${this.slotManager.getSlotCount()}/6`
+    );
+    this.debugPanel.addWatch('Stars', () => 
+      this.gameState.getStars().toString()
+    );
+    this.debugPanel.addWatch('Clickable', () => 
+      this.tileStack.getClickableTiles().length.toString()
+    );
+  }
+}
+```
+
+##### 5.2 可视化遮挡关系
+
+```typescript
+// src/game/debug/TileDebugOverlay.ts
+export class TileDebugOverlay {
+  private scene: Phaser.Scene;
+  private graphics: Phaser.GameObjects.Graphics;
+  private enabled: boolean = false;
+
+  constructor(scene: Phaser.Scene) {
+    this.scene = scene;
+    this.graphics = scene.add.graphics();
+    this.graphics.setDepth(9998);
+
+    scene.input.keyboard?.on('keydown-F2', () => {
+      this.enabled = !this.enabled;
+      this.graphics.clear();
+    });
+  }
+
+  update(tiles: Tile[]) {
+    if (!this.enabled) return;
+
+    this.graphics.clear();
+
+    tiles.forEach(tile => {
+      const color = tile.isClickable() ? 0x00ff00 : 0xff0000;
+      const alpha = tile.isClickable() ? 0.3 : 0.5;
+
+      this.graphics.fillStyle(color, alpha);
+      this.graphics.fillRect(
+        tile.x - tile.width / 2,
+        tile.y - tile.height / 2,
+        tile.width,
+        tile.height
+      );
+
+      this.graphics.lineStyle(2, color, 1);
+      this.graphics.strokeRect(
+        tile.x - tile.width / 2,
+        tile.y - tile.height / 2,
+        tile.width,
+        tile.height
+      );
+
+      // 显示层级数字
+      const text = this.scene.add.text(tile.x, tile.y, `L${tile.layer}`, {
+        fontSize: '12px',
+        color: '#ffffff'
+      }).setOrigin(0.5);
+      
+      this.scene.time.delayedCall(100, () => text.destroy());
+    });
+  }
+}
+```
+
+---
+
+#### 六、期望行为对照表
+
+##### 6.1 核心逻辑期望行为
+
+| 操作 | 输入 | 期望输出 | 验证方法 |
+|------|------|----------|----------|
+| 点击顶层Tile | tile.layer = 3, clickable = true | Tile飞入槽，原位置空出 | 快照比对 |
+| 点击被遮挡Tile | tile.layer = 1, clickable = false | 无反应 | 日志无 TILE_CLICKED |
+| 插入相同类型 | 槽: [A, B], 插入: A | 槽: [A, A, B] | 单元测试 |
+| 3消触发 | 槽: [A, A, A] | 3个A消除，产生3星星 | 快照比对 |
+| 槽满失败 | 槽: [A, B, C, D, E, F] | 跳转商城 | 日志 GAME_OVER |
+| 撤回 | 最后插入tile_5 | tile_5飞回原位 | 快照比对原位置 |
+| 洗牌 | 所有Tile位置 | 位置全部改变，数量不变 | 快照比对 |
+
+##### 6.2 动画期望行为
+
+| 动画 | 触发条件 | 期望效果 | 验证方法 |
+|------|----------|----------|----------|
+| 点击反馈 | Tile被点击 | scale: 1→1.1, y: -10 | 目视 + 日志 |
+| 飞入槽 | 点击后 | 从原位飞到槽位，duration: 300ms | 目视 + 日志 |
+| 弹跳 | 飞入完成 | scale: 1→1.1→1 | 目视 |
+| 消除特效 | 3消触发 | 帧动画播放 | 目视 |
+| 星星出现 | 消除后 | 从小变大，依次出现 | 目视 |
+| 星星飞行 | 出现后 | 飞到顶部，放大缩回 | 目视 |
+
+##### 6.3 调试检查清单
+
+```markdown
+## 每次测试前检查
+
+### 控制台检查
+- [ ] 打开 Chrome DevTools (F12)
+- [ ] 切换到 Console 标签
+- [ ] 清空之前的日志
+- [ ] 设置日志过滤（如只看 [TILE] 或 [SLOT]）
+
+### 调试工具检查
+- [ ] F1 打开调试面板
+- [ ] F2 打开遮挡可视化
+- [ ] 确认 FPS 显示正常
+
+### 操作后检查
+- [ ] 查看控制台日志是否符合预期
+- [ ] 查看快照变化是否正确
+- [ ] 目视动画效果是否正常
+```
+
+---
+
+#### 七、协作调试流程（AI + 人）
+
+##### 7.1 分工说明
+
+| 角色 | 能做的事 | 不能做的事 |
+|------|----------|-----------|
+| **AI** | 写代码、运行命令、分析错误、修复代码 | 看浏览器画面、点击操作、目视判断 |
+| **人** | 操作浏览器、看画面效果、复制控制台输出 | - |
+
+##### 7.2 问题上报模板
+
+当遇到问题需要协作时，AI 会按以下格式告诉你：
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        🔴 遇到问题                              │
+├─────────────────────────────────────────────────────────────────┤
+│ 【发生了什么】                                                  │
+│   描述当前的问题现象                                            │
+│                                                                 │
+│ 【我的分析】                                                    │
+│   可能的原因 1、2、3...                                         │
+│                                                                 │
+│ 【我准备怎么做】                                                │
+│   我会执行的操作步骤                                            │
+│                                                                 │
+│ 【需要你做什么】                                                │
+│   具体的操作指令（如：打开浏览器、按F12、点击某处）             │
+│                                                                 │
+│ 【需要你告诉我什么】                                            │
+│   需要你反馈的信息（如：控制台输出、看到的现象、截图）          │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+##### 7.3 常见协作场景
+
+**场景1：编译/测试失败（AI 独立处理）**
+```
+AI：运行测试发现3个失败
+AI：分析错误原因
+AI：修复代码
+AI：重新运行测试
+AI：全部通过 ✅
+→ 不需要你参与
+```
+
+**场景2：浏览器显示异常（需要协作）**
+```
+┌─────────────────────────────────────────────────────────────────┐
+│ 【发生了什么】                                                  │
+│   Tile 点击后没有飞入收集槽                                     │
+│                                                                 │
+│ 【我的分析】                                                    │
+│   1. 可能是动画没触发                                           │
+│   2. 可能是目标坐标计算错误                                     │
+│   3. 可能是事件监听没绑定                                       │
+│                                                                 │
+│ 【我准备怎么做】                                                │
+│   在点击处理函数中添加日志，输出关键数据                        │
+│                                                                 │
+│ 【需要你做什么】                                                │
+│   1. 刷新浏览器页面                                             │
+│   2. 按 F12 打开控制台                                          │
+│   3. 点击任意一个 Tile                                          │
+│                                                                 │
+│ 【需要你告诉我什么】                                            │
+│   控制台输出的内容（复制粘贴给我）                              │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**场景3：动画效果不对（需要协作）**
+```
+┌─────────────────────────────────────────────────────────────────┐
+│ 【发生了什么】                                                  │
+│   消除动画播放了，但星星没有飞到顶部                            │
+│                                                                 │
+│ 【我的分析】                                                    │
+│   1. 星星创建了但位置不对                                       │
+│   2. 飞行动画没触发                                             │
+│   3. 目标坐标错误                                               │
+│                                                                 │
+│ 【我准备怎么做】                                                │
+│   检查星星飞行动画的代码，添加坐标日志                          │
+│                                                                 │
+│ 【需要你做什么】                                                │
+│   1. 刷新页面                                                   │
+│   2. 凑齐3个相同的Tile触发消除                                  │
+│   3. 观察星星的行为                                             │
+│                                                                 │
+│ 【需要你告诉我什么】                                            │
+│   1. 星星有没有出现？                                           │
+│   2. 出现在什么位置？                                           │
+│   3. 有没有移动？往哪个方向？                                   │
+│   4. 控制台有没有报错？                                         │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**场景4：控制台报错（需要协作）**
+```
+┌─────────────────────────────────────────────────────────────────┐
+│ 【发生了什么】                                                  │
+│   游戏启动后白屏                                                │
+│                                                                 │
+│ 【我的分析】                                                    │
+│   可能是 JavaScript 运行时错误导致                              │
+│                                                                 │
+│ 【我准备怎么做】                                                │
+│   根据错误信息定位问题代码                                      │
+│                                                                 │
+│ 【需要你做什么】                                                │
+│   1. 按 F12 打开控制台                                          │
+│   2. 切换到 Console 标签                                        │
+│   3. 查看红色的错误信息                                         │
+│                                                                 │
+│ 【需要你告诉我什么】                                            │
+│   把红色错误信息完整复制给我，包括：                            │
+│   - 错误类型（如 TypeError, ReferenceError）                    │
+│   - 错误消息                                                    │
+│   - 文件名和行号（如 Game.ts:123）                              │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+##### 7.4 你的快速操作指南
+
+| 我说的指令 | 你要做的操作 |
+|-----------|-------------|
+| "刷新页面" | 浏览器按 F5 或 Cmd+R |
+| "打开控制台" | 按 F12，点击 Console 标签 |
+| "清空控制台" | 在控制台点击 🚫 图标 |
+| "复制控制台输出" | 选中文字，Cmd+C，粘贴给我 |
+| "点击 Tile" | 在游戏中点击任意方块 |
+| "触发消除" | 点击3个相同类型的Tile |
+| "截图" | Cmd+Shift+4 截图，发给我 |
+| "看网络请求" | F12 → Network 标签 |
+
+##### 7.5 信息反馈模板
+
+当你需要反馈信息时，可以用这个格式：
+
+```
+【操作】我做了什么
+【现象】我看到了什么
+【控制台】（如果有输出，粘贴在这里）
+【其他】任何你觉得相关的信息
+```
+
+示例：
+```
+【操作】点击了最上层的红色Tile
+【现象】Tile变大了一下，但没有飞走，还在原位
+【控制台】
+[INFO][TILE] Tile clicked { id: 5, type: 'red', layer: 3 }
+[DEBUG][SLOT] Insert position: 0
+[ERROR] Cannot read property 'x' of undefined at CollectionSlot.ts:45
+【其他】其他Tile也点不动了
+```
+
+---
+
+#### 八、编译失败排查策略
+
+##### 8.1 TypeScript 编译错误
+
+| 错误类型 | 示例 | 排查方法 |
+|----------|------|----------|
+| 类型不匹配 | `Type 'string' is not assignable to type 'number'` | 检查变量声明和赋值 |
+| 属性不存在 | `Property 'xxx' does not exist on type 'YYY'` | 检查接口定义，添加属性 |
+| 模块找不到 | `Cannot find module './xxx'` | 检查文件路径和导出 |
+| 参数错误 | `Expected 2 arguments, but got 1` | 检查函数签名 |
+
+##### 8.2 运行时错误
+
+| 错误类型 | 示例 | 排查方法 |
+|----------|------|----------|
+| undefined | `Cannot read property 'x' of undefined` | 添加空值检查，打印变量 |
+| null | `Cannot read property 'x' of null` | 检查初始化顺序 |
+| 类型错误 | `xxx is not a function` | 检查对象类型，打印 typeof |
+| 范围错误 | `Maximum call stack size exceeded` | 检查递归终止条件 |
+
+##### 8.3 排查命令
+
+```bash
+# TypeScript 类型检查
+npx tsc --noEmit
+
+# 查看详细错误
+npx tsc --noEmit --pretty
+
+# 只检查特定文件
+npx tsc --noEmit src/game/logic/CollectionSlotManager.ts
+
+# 运行单个测试文件
+npx vitest run src/game/logic/__tests__/CollectionSlotManager.test.ts
+
+# 运行测试并显示详细输出
+npx vitest run --reporter=verbose
+
+# 监视模式运行测试
+npx vitest watch
+```
+
+---
+
+#### 九、调试文件结构
+
+```
+src/
+└── game/
+    └── debug/                    # 调试工具目录
+        ├── Logger.ts             # 分级日志系统
+        ├── StateSnapshot.ts      # 状态快照管理
+        ├── DebugPanel.ts         # 游戏内调试面板
+        ├── TileDebugOverlay.ts   # Tile遮挡可视化
+        └── index.ts              # 统一导出
+
+.vscode/
+└── launch.json                   # VSCode 调试配置
+
+debug-output/                     # 调试输出目录（gitignore）
+├── snapshots/                    # 状态快照文件
+│   └── game-snapshots-xxx.json
+└── logs/                         # 日志导出
+    └── game-logs-xxx.json
+```
+
+---
+
+#### 十、调试快捷键汇总
+
+| 快捷键 | 功能 | 说明 |
+|--------|------|------|
+| **F1** | 切换调试面板 | 显示/隐藏游戏内调试信息 |
+| **F2** | 切换遮挡可视化 | 显示Tile的可点击状态 |
+| **F5** | 启动VSCode调试 | 需要先配置 launch.json |
+| **F12** | 打开DevTools | Chrome 开发者工具 |
+| **Ctrl+Shift+I** | 打开DevTools | 备用快捷键 |
+
+---
+
+#### 十一、控制台调试命令速查
+
+```javascript
+// 查看日志历史
+logger.getHistory()
+logger.getHistory('TILE')  // 只看 TILE 相关
+
+// 导出日志
+logger.exportHistory()
+
+// 设置日志级别
+logger.setLevel(1)  // 0=DEBUG, 1=INFO, 2=WARN, 3=ERROR
+
+// 禁用某类日志
+logger.disableCategory('ANIM')
+
+// 查看状态快照
+snapshotManager.getAll()
+snapshotManager.getLatest()
+snapshotManager.compare(0, 1)
+
+// 导出快照
+snapshotManager.exportToFile()
+
+// 查看 Phaser 游戏对象
+game.scene.scenes[0].children.list
+
+// 查看特定对象
+game.scene.scenes[0].tileStack
 ```
 
 ---
