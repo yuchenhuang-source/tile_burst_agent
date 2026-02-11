@@ -37,13 +37,14 @@ export const GameConfig = {
   assets: {
     images: {
       tiles: [
+        'assets/images/tile_0.png',
         'assets/images/tile_1.png',
         'assets/images/tile_2.png',
         'assets/images/tile_3.png',
         'assets/images/tile_4.png',
         'assets/images/tile_5.png',
-        'assets/images/tile_6.png',
       ],
+      tilePrefix: 'assets/images/tile_',
       slotFrame: 'assets/images/slot_frame.png',
       slotBg: 'assets/images/slot_bg.png',
       propUndo: 'assets/images/prop_undo.png',
@@ -61,6 +62,7 @@ export const GameConfig = {
       match: 'assets/audio/match.mp3',
       undo: 'assets/audio/undo.mp3',
       shuffle: 'assets/audio/shuffle.mp3',
+      remove: 'assets/audio/remove.mp3',
       starCollect: 'assets/audio/star_collect.mp3',
       bgm: 'assets/audio/bgm.mp3',
     },
